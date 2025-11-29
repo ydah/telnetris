@@ -1,0 +1,149 @@
+#!/usr/bin/env ruby
+
+require 'socket'
+require_relative '../lib/telnetris'
+
+class TelnetrisServer
+  def initialize(port = 2323)
+    @port = port
+    @server = TCPServer.new(port)
+    @waiting_players = []
+    @mutex = Mutex.new
+
+    puts '╔═══════════════════════════════════════╗'
+    puts '║     TELNETRIS SERVER STARTED          ║'
+    puts '╚═══════════════════════════════════════╝'
+    puts ''
+    puts "Listening on port #{@port}"
+    puts 'Players can connect with:'
+    puts "  telnet localhost #{@port}"
+    puts ''
+    puts 'Press Ctrl+C to stop the server'
+    puts ''
+  end
+
+  def start
+    loop do
+      client = @server.accept
+
+      Thread.new(client) do |socket|
+        handle_client(socket)
+      end
+    end
+  rescue Interrupt
+    puts "\n\nShutting down server..."
+    @server.close
+  end
+
+  private
+
+  def handle_client(socket)
+    addr = socket.peeraddr
+    puts "[#{Time.now}] Client connected from #{addr[3]}:#{addr[1]}"
+
+    setup_telnet(socket)
+
+    show_welcome(socket)
+
+    @mutex.synchronize do
+      @waiting_players << socket
+      waiting_count = @waiting_players.size
+
+      socket.print "\r\n"
+      socket.print "  Waiting for opponent...\r\n"
+      socket.print "  Players in queue: #{waiting_count}\r\n"
+      socket.print "\r\n"
+      socket.flush
+
+      puts "[#{Time.now}] Player added to queue (total: #{waiting_count})"
+
+      if @waiting_players.size >= 2
+        player1 = @waiting_players.shift
+        player2 = @waiting_players.shift
+
+        puts "[#{Time.now}] Starting game with 2 players"
+
+        [player1, player2].each do |player|
+          player.print "\r\n"
+          player.print "  Opponent found! Game starting...\r\n"
+          player.flush
+        end
+
+        sleep 1
+
+        Thread.new do
+          game = GameRoom.new(player1, player2)
+          game.start
+          puts "[#{Time.now}] Game finished"
+        end
+      end
+    end
+  rescue StandardError => e
+    puts "[#{Time.now}] Error: #{e.message}"
+    @mutex.synchronize { @waiting_players.delete(socket) }
+    begin
+      socket.close
+    rescue StandardError
+      nil
+    end
+  end
+
+  def setup_telnet(socket)
+    socket.write("\xFF\xFB\x01")
+    socket.write("\xFF\xFB\x03")
+    socket.write("\xFF\xFD\x03")
+    socket.flush
+  end
+
+  def show_welcome(socket)
+    socket.print "\e[2J\e[H"
+    socket.print "\e[?25l"
+
+    logo = <<~'LOGO'
+
+        ______________    _   __________________  _________
+       /_  __/ ____/ /   / | / / ____/_  __/ __ \/  _/ ___/
+        / / / __/ / /   /  |/ / __/   / / / /_/ // / \__ \
+       / / / /___/ /___/ /|  / /___  / / / _, _// / ___/ /
+      /_/ /_____/_____/_/ |_/_____/ /_/ /_/ |_/___//____/
+
+    LOGO
+
+    logo_lines = logo.split("\n")
+    logo_lines.each do |line|
+      socket.print line + "\r\n"
+    end
+
+    socket.print "  Welcome to TELNETRIS!\r\n"
+    socket.print "\r\n"
+
+    instructions = [
+      '  HOW TO PLAY:',
+      '    • Wait for an opponent to connect',
+      '    • Use arrow keys to move and rotate',
+      '    • Clear lines to score points',
+      '    • First to lose: game over!',
+      '',
+      '  CONTROLS:',
+      '    ↑ : Rotate',
+      '    ↓ : Soft Drop (faster falling)',
+      '    ← : Move Left',
+      '    → : Move Right',
+      '    Space : Hard Drop (instant drop)',
+      '    Q : Quit game'
+    ]
+
+    instructions.each do |line|
+      socket.print line + "\r\n"
+    end
+
+    socket.print "\r\n"
+    socket.flush
+  end
+end
+
+if __FILE__ == $PROGRAM_NAME
+  port = ARGV[0]&.to_i || 2323
+  server = TelnetrisServer.new(port)
+  server.start
+end

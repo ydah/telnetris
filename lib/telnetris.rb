@@ -1,0 +1,5 @@
+require_relative 'telnetris/tetromino'
+require_relative 'telnetris/board'
+require_relative 'telnetris/player'
+require_relative 'telnetris/terminal_controller'
+require_relative 'telnetris/game_room'
